@@ -46,6 +46,15 @@ function stop() { for (const c of children) { try { win ? spawnSync('taskkill', 
 process.on('SIGINT', () => { stop(); process.exit(0); });
 process.on('exit', stop);
 
+// A previous run that was not stopped cleanly keeps its ports; then we would silently test the old code.
+for (const url of [API, SITE]) {
+  const busy = await fetch(url, { signal: AbortSignal.timeout(1500) }).then(() => true, () => false);
+  if (busy) {
+    console.error(`${url} is al in gebruik (een eerdere run draait nog). Stop die eerst (Ctrl+C, of beëindig de wrangler/workerd-processen).`);
+    process.exit(1);
+  }
+}
+
 console.log('1/3 Listings-API starten…');
 start('api', ['dev', '--port', '8788', '--test-scheduled'], 'api-worker');
 await waitFor(`${API}/v1/health`);
@@ -59,6 +68,10 @@ const b = spawnSync(process.execPath, ['scripts/build-cf.mjs'], { env: { ...proc
 if (b.status !== 0) { stop(); process.exit(b.status ?? 1); }
 
 console.log('3/3 Website starten…');
-start('site', ['dev', '--port', '8787', '--var', `LISTINGS_API_URL:${API}`], '.');
+// Turnstile locally: TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY from the environment, e.g. Cloudflare's
+// test keys (site 1x00000000000000000000AA, secret 1x0000000000000000000000000000000AA = always passes,
+// 2x0000000000000000000000000000000AA = always fails).
+const tsSecret = process.env.TURNSTILE_SECRET_KEY ? ['--var', `TURNSTILE_SECRET_KEY:${process.env.TURNSTILE_SECRET_KEY}`] : [];
+start('site', ['dev', '--port', '8787', '--var', `LISTINGS_API_URL:${API}`, ...tsSecret], '.');
 await waitFor(`${SITE}/`);
 console.log(`\nKlaar. Open ${SITE}/woningaanbod/  (API: ${API}/v1/listings)\nStoppen: Ctrl+C\n`);

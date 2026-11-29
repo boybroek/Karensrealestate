@@ -8,6 +8,7 @@ import '../../styles/forms.css';
 import { type Lang, t } from '../../i18n/index.ts';
 import type { FormId } from '../../lib/forms/schema.ts';
 import { CONCEPT } from '../../content/listings.ts';
+import { site } from '../../content/site.ts';
 
 interface Props {
   id: FormId;
@@ -22,10 +23,12 @@ interface Props {
 }
 const { id, lang, steps = 1, stepLabels = [], successTitle, successText, successTheme = 'navy', class: cls } = Astro.props;
 const f = t(lang).form;
-const messages = JSON.stringify({ errors: f.errors, sending: f.sending, errorTitle: f.errorTitle, sendError: f.sendError, rateError: f.rateError, stepOf: f.stepOf });
+const messages = JSON.stringify({ errors: f.errors, sending: f.sending, errorTitle: f.errorTitle, sendError: f.sendError, rateError: f.rateError, captchaError: f.captchaError, stepOf: f.stepOf });
+// Cloudflare Turnstile (bot check): rendered invisibly, only asks for interaction when in doubt.
+const turnstileKey = CONCEPT ? '' : site.turnstileSiteKey;
 ---
 <div class:list={['form-wrap', cls]} data-form-wrap>
-  <form class="form" data-form={id} data-steps={steps} data-messages={messages} action={`/api/forms/${id}/`} method="post" novalidate aria-describedby={`${id}-required`} data-concept={CONCEPT ? '1' : undefined}>
+  <form class="form" data-form={id} data-steps={steps} data-messages={messages} action={`/api/forms/${id}/`} method="post" novalidate aria-describedby={`${id}-required`} data-concept={CONCEPT ? '1' : undefined} data-turnstile={turnstileKey || undefined}>
     <input type="hidden" name="lang" value={lang} />
     <div class="hp" aria-hidden="true">
       <label for={`${id}-website`}>Website</label>
@@ -47,6 +50,7 @@ const messages = JSON.stringify({ errors: f.errors, sending: f.sending, errorTit
     <div class="form__alert" role="alert" data-alert hidden></div>
 
     <slot />
+    {turnstileKey && <div class="form__turnstile" data-turnstile-box></div>}
 
     <noscript><p class="form__noscript">{f.noscript}</p></noscript>
   </form>
@@ -58,6 +62,8 @@ const messages = JSON.stringify({ errors: f.errors, sending: f.sending, errorTit
     <slot name="success" />
   </div>
 </div>
+
+{turnstileKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>}
 
 <script>
   import '../../scripts/forms.ts';

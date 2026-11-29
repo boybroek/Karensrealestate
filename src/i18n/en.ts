@@ -225,6 +225,7 @@ const en: Dict = {
     sending: 'Sending…',
     errorTitle: 'Please check the highlighted fields.',
     sendError: 'Sending failed. Please try again or contact us directly at +31 6 24 50 61 05 or info@karensrealestate.nl.',
+    captchaError: 'The automatic security check did not succeed. Please try again, or contact us directly on +31 6 24 50 61 05 or info@karensrealestate.nl.',
     rateError: 'You have submitted the form several times in a short period. Please try again in a few minutes or give us a call.',
     noscript: 'This form requires JavaScript. You can also call us at +31 6 24 50 61 05 or e-mail info@karensrealestate.nl.',
     optional: '(optional)',

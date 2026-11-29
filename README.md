@@ -92,7 +92,12 @@ Eén Worker serveert de statische site (`dist/`) en de formulier-API. De code st
 Verschillen met de Node-versie:
 - **E-mail** gaat via de HTTP-API van [Resend](https://resend.com), omdat Workers geen SMTP kunnen gebruiken. Verifieer het afzenderdomein van `MAIL_FROM` in Resend (SPF/DKIM).
 - **Outbox en eenmalige tokens** staan in Workers KV (`KRE_KV`). Een cron-trigger probeert mislukte aanvragen elke 5 minuten opnieuw.
-- **Rate limiting** van formulieren gebeurt in het geheugen én in KV (`rl:<gehasht IP>:<venster>`), zodat de limiet (standaard 5 per 10 minuten, 30 per dag per IP) over alle Worker-instanties geldt; in het geheugen alleen was hij te omzeilen door verzoeken te spreiden. Daarnaast laat de API-worker nooit meer dan `LEADS_PER_HOUR` (standaard 30) leads per uur door naar Pararius Office. Voor nog meer zekerheid tegen bots: Cloudflare Turnstile op de formulieren, of een WAF-rate-limitregel op `/api/forms/*` zodra het domein op Cloudflare staat.
+- **Rate limiting** van formulieren gebeurt in het geheugen én in KV (`rl:<gehasht IP>:<venster>`), zodat de limiet (standaard 5 per 10 minuten, 30 per dag per IP) over alle Worker-instanties geldt; in het geheugen alleen was hij te omzeilen door verzoeken te spreiden. Daarnaast laat de API-worker nooit meer dan `LEADS_PER_HOUR` (standaard 30) leads per uur door naar Pararius Office. Extra: een WAF-rate-limitregel op `/api/forms/*` zodra het domein op Cloudflare staat.
+- **Cloudflare Turnstile** (botcheck op alle formulieren) is ingebouwd en gaat aan zodra beide sleutels er zijn. Het widget is onzichtbaar en vraagt alleen om een klik als Cloudflare twijfelt. De server controleert het token pas na de inhoudelijke validatie, en per formulier (`action`). Bij een storing bij Cloudflare wordt niet geblokkeerd (de andere beschermingen blijven gelden). De CSP staat `challenges.cloudflare.com` alleen toe als Turnstile is ingesteld.
+  1. Cloudflare-dashboard → *Turnstile* → *Add widget*. Hostnames: `karensrealestate.nl`, `www.karensrealestate.nl`, `karensrealestate.boy-grabacio.workers.dev`, `karensrealestate-demo.boy-grabacio.workers.dev`. Widget mode: *Managed*.
+  2. De **site key** (openbaar) in `src/content/site.ts` → `turnstileSiteKey`.
+  3. De **secret key**: `npx wrangler secret put TURNSTILE_SECRET_KEY` (productie) en `npx wrangler secret put TURNSTILE_SECRET_KEY --env demo` (demo). Daarna `npm run cf:deploy` en `npm run cf:demo`.
+  4. Lokaal testen met de testsleutels van Cloudflare: site key `1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA` (altijd goed) of `2x0000000000000000000000000000000AA` (altijd fout) — secret in `.dev.vars`, site key via `TURNSTILE_SITE_KEY=… npm run e2e:local`.
 
 ```bash
 wrangler login

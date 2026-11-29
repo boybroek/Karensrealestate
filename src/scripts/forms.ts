@@ -3,7 +3,7 @@ import { validateField, isActive, type Raw } from '../lib/forms/validate.ts';
 
 interface Messages {
   errors: Record<ErrorCode, string>;
-  sending: string; errorTitle: string; sendError: string; rateError: string; stepOf: string;
+  sending: string; errorTitle: string; sendError: string; rateError: string; captchaError: string; stepOf: string;
 }
 
 /* ---------- Spam token: fetched once, on first interaction with any form ---------- */
@@ -19,6 +19,26 @@ function getToken(force = false): Promise<string> {
       .catch((e) => { tokenPromise = null; throw e; });
   }
   return tokenPromise;
+}
+
+/* ---------- Cloudflare Turnstile (bot check), only when the form has a site key ---------- */
+interface Turnstile {
+  render(el: HTMLElement, o: Record<string, unknown>): string;
+  getResponse(id: string): string | undefined;
+  reset(id: string): void;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+function turnstileApi(timeoutMs = 15000): Promise<Turnstile | null> {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => {
+      const ts = (window as unknown as { turnstile?: Turnstile }).turnstile;
+      if (ts) resolve(ts);
+      else if (Date.now() - t0 > timeoutMs) resolve(null);
+      else setTimeout(tick, 100);
+    };
+    tick();
+  });
 }
 
 /* ---------- Wish dropdowns ---------- */
@@ -73,6 +93,28 @@ function initForm(form: HTMLFormElement) {
 
   form.querySelectorAll<HTMLElement>('[data-wish]').forEach(initWish);
   const concept = form.dataset.concept === '1'; // concept presentation: never send anything
+  const tsKey = concept ? '' : form.dataset.turnstile ?? '';
+  const tsBox = form.querySelector<HTMLElement>('[data-turnstile-box]');
+  let tsId: string | null = null;
+  if (tsKey && tsBox) {
+    turnstileApi().then((ts) => {
+      if (!ts) return;
+      tsId = ts.render(tsBox, { sitekey: tsKey, action: id, appearance: 'interaction-only', size: 'flexible', language: document.documentElement.lang.slice(0, 2) });
+    });
+  }
+  /** The bot-check token; waits up to 10 s for the (invisible) check to finish. '' when not in use. */
+  const botToken = async (): Promise<string> => {
+    if (!tsKey) return '';
+    const ts = await turnstileApi(5000);
+    if (!ts || tsId === null) return '';
+    for (let i = 0; i < 50; i++) {
+      const r = ts.getResponse(tsId);
+      if (r) return r;
+      await sleep(200);
+    }
+    return '';
+  };
+  const resetBot = () => { if (tsId !== null) (window as unknown as { turnstile?: Turnstile }).turnstile?.reset(tsId); };
   if (!concept) form.addEventListener('focusin', () => { getToken().catch(() => {}); }, { once: true });
 
   const data = (): Raw => {
@@ -247,7 +289,7 @@ function initForm(form: HTMLFormElement) {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
-        body: JSON.stringify({ ...data(), _token: token }),
+        body: JSON.stringify({ ...data(), _token: token, 'cf-turnstile-response': await botToken() }),
       });
     };
 
@@ -271,7 +313,7 @@ function initForm(form: HTMLFormElement) {
         alert(msg.errorTitle);
         focusField(names[0]);
       } else {
-        alert(res.status === 429 ? msg.rateError : msg.sendError);
+        alert(res.status === 429 ? msg.rateError : body.error === 'captcha' ? msg.captchaError : msg.sendError);
         alertBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     } catch {

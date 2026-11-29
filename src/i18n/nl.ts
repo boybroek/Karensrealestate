@@ -227,6 +227,7 @@ const nl = {
     sending: 'Bezig met versturen…',
     errorTitle: 'Controleer de gemarkeerde velden.',
     sendError: 'Het versturen is niet gelukt. Probeer het opnieuw of neem direct contact op via 06 - 24 50 61 05 of info@karensrealestate.nl.',
+    captchaError: 'De automatische beveiligingscontrole is niet gelukt. Probeer het nog eens, of neem direct contact op via 06 - 24 50 61 05 of info@karensrealestate.nl.',
     rateError: 'Je hebt het formulier een aantal keer kort na elkaar verstuurd. Probeer het over enkele minuten opnieuw of bel ons.',
     noscript: 'Dit formulier werkt met JavaScript. Je kunt ons ook bellen op 06 - 24 50 61 05 of mailen naar info@karensrealestate.nl.',
     optional: '(optioneel)',

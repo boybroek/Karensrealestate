@@ -33,14 +33,16 @@ const { handler } = await import('./dist/server/entry.mjs');
 const PHOTO_ORIGIN = 'https://pararius-office-prod.global.ssl.fastly.net';
 let API_ORIGIN = '';
 try { API_ORIGIN = new URL(process.env.LISTINGS_API_URL ?? '').origin; } catch { /* not configured */ }
+// Cloudflare Turnstile (bot check on forms) is only allowed when it is configured.
+const TURNSTILE = (process.env.TURNSTILE_SECRET_KEY ?? '').trim() ? ' https://challenges.cloudflare.com' : '';
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  `script-src 'self'${TURNSTILE}`,
   "style-src 'self'",
   `img-src 'self' data: ${PHOTO_ORIGIN}`,
   "font-src 'self'",
   `connect-src 'self'${API_ORIGIN ? ` ${API_ORIGIN}` : ''}`,
-  'frame-src https://www.openstreetmap.org',
+  `frame-src https://www.openstreetmap.org${TURNSTILE}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

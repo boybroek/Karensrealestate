@@ -35,6 +35,11 @@ export const site = {
   vat: '',
   /** Google Search Console → "HTML-tag" verification: paste only the content="…" code here. Optional. */
   googleSiteVerification: '',
+  /**
+   * Cloudflare Turnstile site key (public). Set together with the secret TURNSTILE_SECRET_KEY on the
+   * site worker; with only one of the two, leave both empty. Override per build: TURNSTILE_SITE_KEY.
+   */
+  turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY ?? '').trim() || '',
   /** Profiles that unambiguously belong to the business (Google Business Profile, LinkedIn …). */
   sameAs: [] as string[],
   /** Listing portals shown in the footer. */

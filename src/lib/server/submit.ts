@@ -6,6 +6,7 @@ import { log } from './log.ts';
 import { hashIp, hit } from './ratelimit.ts';
 import { newSubmission, type Submission } from './submission.ts';
 import { consumeToken, issueToken, verifyToken } from './token.ts';
+import { verifyTurnstile } from './turnstile.ts';
 
 /**
  * Request handling for the form API, shared by the Node routes (src/routes/api)
@@ -83,6 +84,17 @@ export async function handleFormPost(form: string, request: Request, ipAddress: 
   // 5. Authoritative validation (same rules as the browser).
   const result = validateForm(form, body);
   if (!result.ok) return json({ error: 'validation', errors: result.errors }, 422);
+
+  // 5b. Bot check (Cloudflare Turnstile), when configured. Only after validation, so a typo
+  //     in a field never costs the visitor a (single-use) Turnstile token.
+  if (config.turnstileSecret) {
+    const ts = await verifyTurnstile(config.turnstileSecret, body['cf-turnstile-response'], ipAddress, form);
+    if (ts.result === 'failed') {
+      log('info', 'turnstile rejected', { form, codes: ts.codes });
+      return json({ error: 'captcha' }, 403);
+    }
+    if (ts.result === 'unavailable') log('warn', 'turnstile unavailable, accepted without bot check', { form });
+  }
 
   // 6. Content heuristics: never drop, but flag likely spam for the reader.
   const freeText = ['note', 'message', 'neighbourhoods'].map((k) => String(result.values[k] ?? '')).join(' ');

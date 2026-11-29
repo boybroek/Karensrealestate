@@ -37,6 +37,8 @@ export const config = {
     };
   },
   /** Pararius Office leads via the listings API worker (LEADS_SECRET shared with api-worker). */
+  /** Cloudflare Turnstile secret key; when set, every form submission needs a valid bot-check token. */
+  get turnstileSecret() { return env('TURNSTILE_SECRET_KEY'); },
   get leads() { return { secret: env('LEADS_SECRET'), url: env('LISTINGS_API_URL').replace(/\/$/, '') }; },
   get webhook() { return { url: env('FORMS_WEBHOOK_URL'), secret: env('FORMS_WEBHOOK_SECRET') }; },
   /** Max form submissions per IP per 10 minutes (default 5). */

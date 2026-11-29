@@ -21,15 +21,18 @@ const production = () => env('NODE_ENV') === 'production';
 const PHOTO_ORIGIN = 'https://pararius-office-prod.global.ssl.fastly.net';
 const apiOrigin = () => { try { return new URL(env('LISTINGS_API_URL')).origin; } catch { return ''; } };
 
+// Cloudflare Turnstile (bot check on forms) is only allowed when it is configured.
+const turnstile = () => (env('TURNSTILE_SECRET_KEY') ? ' https://challenges.cloudflare.com' : '');
+
 function securityHeaders(): Record<string, string> {
   const csp = [
     "default-src 'self'",
-    "script-src 'self'",
+    `script-src 'self'${turnstile()}`,
     "style-src 'self'",
     `img-src 'self' data: ${PHOTO_ORIGIN}`,
     "font-src 'self'",
     `connect-src 'self'${apiOrigin() ? ` ${apiOrigin()}` : ''}`,
-    'frame-src https://www.openstreetmap.org',
+    `frame-src https://www.openstreetmap.org${turnstile()}`,
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
