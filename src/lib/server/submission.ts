@@ -10,7 +10,7 @@ export interface Submission {
   suspicious: boolean;
 }
 
-export type SinkName = 'email' | 'webhook';
+export type SinkName = 'email' | 'webhook' | 'pararius';
 export interface OutboxRecord { submission: Submission; pending: SinkName[]; attempts: number }
 
 export function newSubmission(form: FormId, values: Record<string, Value>, suspicious: boolean): Submission {

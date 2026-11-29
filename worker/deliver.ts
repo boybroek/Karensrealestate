@@ -3,12 +3,15 @@ import { config } from '../src/lib/server/config.ts';
 import { buildEmail } from '../src/lib/server/email.ts';
 import { log } from '../src/lib/server/log.ts';
 import type { OutboxRecord, SinkName, Submission } from '../src/lib/server/submission.ts';
-import type { KV } from './types.ts';
+import { LEAD_FORMS, sendRentLead } from '../src/lib/server/lead.ts';
+import type { Fetcher, KV } from './types.ts';
 
 /**
  * Delivery on Cloudflare Workers. Same sinks as the Node version (src/lib/server/deliver.ts):
  *   - email:   via the Resend HTTP API (Workers cannot use SMTP/nodemailer)
  *   - webhook: optional signed JSON POST to FORMS_WEBHOOK_URL
+ *   - pararius: search requests and listing responses as a rent lead in Pararius Office,
+ *     via the listings API worker (service binding LISTINGS_API + secret LEADS_SECRET)
  * Failed sinks are stored in KV (key "outbox:<id>", expires after OUTBOX_RETENTION_DAYS)
  * and retried every 5 minutes by the cron trigger.
  *
@@ -55,12 +58,24 @@ async function sendWebhook(s: Submission) {
   if (!res.ok) throw new Error(`webhook responded ${res.status}`);
 }
 
-const activeSinks = (): SinkName[] => (config.webhook.url ? ['email', 'webhook'] : ['email']);
+async function sendLead(s: Submission, api?: Fetcher) {
+  const secret = env('LEADS_SECRET');
+  if (!api || !secret) return;
+  await sendRentLead(s, (body, key) => api.fetch('https://listings-api/v1/leads', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-KRE-Lead-Key': key }, body,
+  }), secret, (level, msg, data) => log(level, msg, data));
+}
 
-async function runSinks(s: Submission, sinks: SinkName[], kv?: KV): Promise<SinkName[]> {
+const activeSinks = (s: Submission, api?: Fetcher): SinkName[] => [
+  'email',
+  ...(config.webhook.url ? ['webhook' as const] : []),
+  ...(api && env('LEADS_SECRET') && LEAD_FORMS.has(s.form) ? ['pararius' as const] : []),
+];
+
+async function runSinks(s: Submission, sinks: SinkName[], kv?: KV, api?: Fetcher): Promise<SinkName[]> {
   const failed: SinkName[] = [];
   for (const name of sinks) {
-    try { await (name === 'email' ? sendEmail(s, kv) : sendWebhook(s)); }
+    try { await (name === 'email' ? sendEmail(s, kv) : name === 'webhook' ? sendWebhook(s) : sendLead(s, api)); }
     catch (e) {
       failed.push(name);
       log('error', 'sink failed', { sink: name, form: s.form, ref: s.id, error: (e as Error).message.slice(0, 200) });
@@ -78,9 +93,9 @@ async function writeOutbox(kv: KV, rec: OutboxRecord) {
 }
 
 /** Delivers a submission. Resolves to 'sent' or 'queued'; throws only if it could neither be sent nor queued. */
-export function makeDeliver(kv?: KV) {
+export function makeDeliver(kv?: KV, api?: Fetcher) {
   return async (s: Submission): Promise<'sent' | 'queued'> => {
-    const failed = await runSinks(s, activeSinks(), kv);
+    const failed = await runSinks(s, activeSinks(s, api), kv, api);
     if (!failed.length) return 'sent';
     if (!kv) throw new Error('delivery failed and no KV outbox is configured');
     await writeOutbox(kv, { submission: s, pending: failed, attempts: 1 });
@@ -90,7 +105,7 @@ export function makeDeliver(kv?: KV) {
 }
 
 /** Cron: retry everything in the outbox. Items expire automatically via the KV TTL. */
-export async function retryOutbox(kv?: KV): Promise<{ sent: number; left: number }> {
+export async function retryOutbox(kv?: KV, api?: Fetcher): Promise<{ sent: number; left: number }> {
   const result = { sent: 0, left: 0 };
   if (!kv) return result;
   const { keys } = await kv.list({ prefix: 'outbox:', limit: 100 });
@@ -104,7 +119,7 @@ export async function retryOutbox(kv?: KV): Promise<{ sent: number; left: number
       log('error', 'outbox item expired and was deleted', { form: rec.submission.form, ref: rec.submission.id });
       continue;
     }
-    const failed = await runSinks(rec.submission, rec.pending, kv);
+    const failed = await runSinks(rec.submission, rec.pending, kv, api);
     if (!failed.length) { await kv.delete(name); result.sent++; log('info', 'outbox item delivered', { ref: rec.submission.id }); }
     else { await writeOutbox(kv, { ...rec, pending: failed, attempts: rec.attempts + 1 }); result.left++; }
   }

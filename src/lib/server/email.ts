@@ -26,6 +26,13 @@ const LAYOUT: Record<FormId, { subject: string; sections: Section[] }> = {
       { title: 'Verhuurder', fields: [['name', f.name], ['email', f.email], ['phone', f.phone], ['message', f.msg]] },
     ],
   },
+  woning: {
+    subject: 'Reactie op woning',
+    sections: [
+      { title: 'Woning', fields: [['listingLabel', 'Woning'], ['listing', 'Pararius-ID']] },
+      { title: 'Kandidaat', fields: [['name', f.name], ['email', f.email], ['phone', f.phone], ['startDate', f.cStart], ['occupants', f.cOcc, 'occupants'], ['income', 'Bruto inkomen'], ['message', f.msg]] },
+    ],
+  },
   contact: {
     subject: 'Nieuw contactbericht',
     sections: [{ title: 'Bericht', fields: [['topic', 'Onderwerp', 'topic'], ['name', f.name], ['email', f.email], ['phone', f.phone], ['message', f.msg]] }],

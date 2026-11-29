@@ -36,6 +36,8 @@ export const config = {
       to: env('MAIL_TO').split(',').map((s) => s.trim()).filter(Boolean),
     };
   },
+  /** Pararius Office leads via the listings API worker (LEADS_SECRET shared with api-worker). */
+  get leads() { return { secret: env('LEADS_SECRET'), url: env('LISTINGS_API_URL').replace(/\/$/, '') }; },
   get webhook() { return { url: env('FORMS_WEBHOOK_URL'), secret: env('FORMS_WEBHOOK_SECRET') }; },
   /** Max form submissions per IP per 10 minutes (default 5). */
   get formRateMax() { return Math.max(1, Number(env('FORM_RATE_LIMIT') || 5)); },

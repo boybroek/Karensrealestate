@@ -11,7 +11,7 @@
 export const PARARIUS_URL = 'https://crm.parariusoffice.nl/api/properties';
 
 /** Only photos from the Pararius Office CDN are passed on. */
-const PHOTO_HOSTS = new Set(['pararius-office-prod.global.ssl.fastly.net']);
+export const PHOTO_HOSTS = new Set(['pararius-office-prod.global.ssl.fastly.net']);
 
 export type PublicStatus = 'avail' | 'new' | 'option' | 'rented';
 
@@ -46,18 +46,18 @@ export interface MapOptions {
 }
 
 // ---------- small safe readers ----------
-type Obj = Record<string, unknown>;
-const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
-const str = (v: unknown, max = 120): string =>
+export type Obj = Record<string, unknown>;
+export const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
+export const str = (v: unknown, max = 120): string =>
   typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : '';
 /** Integer from a number or a numeric string (the API sends amounts as strings, e.g. "76400"). */
-const int = (v: unknown, min = 0, max = 10_000_000): number | null => {
+export const int = (v: unknown, min = 0, max = 10_000_000): number | null => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN;
   return Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : null;
 };
 const coord = (v: unknown, lo: number, hi: number, decimals: number): number | null =>
   typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? Number(v.toFixed(decimals)) : null;
-const isoDate = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+export const isoDate = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
 const UUIDISH = /^[A-Za-z0-9-]{8,64}$/;
 
 function photoUrl(listing: Obj): string | null {

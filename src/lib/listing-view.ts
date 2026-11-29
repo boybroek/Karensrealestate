@@ -66,3 +66,24 @@ export function matchListing(match: { wijken: readonly string[]; cities: readonl
   const inDenHaag = city === 'den haag' || city === "'s-gravenhage";
   return inDenHaag && match.wijken.some((w) => new RegExp(`\\b${w}`).test(wijk));
 }
+
+// ---------- detail page URLs ----------
+/** Listing overview per language; a detail page lives directly below it. */
+export const LISTING_BASE = { nl: '/woningaanbod/', en: '/en/rental-listings/' } as const;
+/** Slug of the built template page the worker fills in (never served as is). */
+export const TEMPLATE_SLUG = { nl: 'woning-sjabloon', en: 'listing-template' } as const;
+
+const slugify = (s: string) =>
+  s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’.]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+/** True for ids that come from Pararius Office (uuid), i.e. listings that have a detail page. */
+export const hasDetailPage = (l: Pick<Listing, 'id'>) => /^[a-f0-9]{8}-[a-f0-9-]{4,}$/.test(l.id);
+
+/** e.g. "nieuwe-schoolstraat-den-haag-c3b5384b": readable, stable, unique by the id prefix. */
+export const listingSlug = (l: Pick<Listing, 'id' | 'address' | 'city'>) =>
+  [slugify(l.address), slugify(l.city), l.id.slice(0, 8)].filter(Boolean).join('-');
+
+export const listingPath = (l: Pick<Listing, 'id' | 'address' | 'city'>, lang: 'nl' | 'en') => `${LISTING_BASE[lang]}${listingSlug(l)}/`;
+
+/** The 8-character id prefix at the end of a slug, or null. */
+export const idFromSlug = (slug: string) => /-([a-f0-9]{8})$/.exec(slug)?.[1] ?? null;

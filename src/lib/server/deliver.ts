@@ -6,6 +6,7 @@ import { config } from './config.ts';
 import { buildEmail } from './email.ts';
 import { log } from './log.ts';
 import type { OutboxRecord, SinkName, Submission } from './submission.ts';
+import { LEAD_FORMS, sendRentLead } from './lead.ts';
 
 export { newSubmission, type Submission } from './submission.ts';
 
@@ -13,6 +14,8 @@ export { newSubmission, type Submission } from './submission.ts';
  * Delivery pipeline. A submission is handed to every configured "sink":
  *   - email   (always): notification to MAIL_TO via SMTP
  *   - webhook (optional): signed JSON POST to FORMS_WEBHOOK_URL — the hook for a future CRM, Zapier/Make, etc.
+ *   - pararius (search requests and listing responses, when LEADS_SECRET + LISTINGS_API_URL are set):
+ *     rent lead in Pararius Office via the listings API worker (see lead.ts)
  * If a sink fails, the submission is written to an outbox on disk (permissions 0600)
  * and retried every 5 minutes. Outbox files are deleted as soon as delivery succeeds,
  * and after OUTBOX_RETENTION_DAYS at the latest. Nothing is stored when delivery works.
@@ -68,8 +71,20 @@ async function sendWebhook(s: Submission) {
   if (!res.ok) throw new Error(`webhook responded ${res.status}`);
 }
 
-const SINKS: Record<SinkName, (s: Submission) => Promise<void>> = { email: sendEmail, webhook: sendWebhook };
-const activeSinks = (): SinkName[] => (config.webhook.url ? ['email', 'webhook'] : ['email']);
+async function sendLead(s: Submission) {
+  const { secret, url } = config.leads;
+  if (!secret || !url) return;
+  await sendRentLead(s, (body, key) => fetch(`${url}/v1/leads`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-KRE-Lead-Key': key }, body, signal: AbortSignal.timeout(20_000), redirect: 'error',
+  }), secret, (level, msg, data) => log(level, msg, data));
+}
+
+const SINKS: Record<SinkName, (s: Submission) => Promise<void>> = { email: sendEmail, webhook: sendWebhook, pararius: sendLead };
+const activeSinks = (s: Submission): SinkName[] => [
+  'email',
+  ...(config.webhook.url ? ['webhook' as const] : []),
+  ...(config.leads.secret && config.leads.url && LEAD_FORMS.has(s.form) ? ['pararius' as const] : []),
+];
 
 async function runSinks(s: Submission, sinks: SinkName[]): Promise<SinkName[]> {
   const failed: SinkName[] = [];
@@ -95,7 +110,7 @@ async function writeOutbox(rec: OutboxRecord) {
 
 /** Delivers a submission. Resolves to 'sent' or 'queued'; throws only if it could neither be sent nor queued. */
 export async function deliver(s: Submission): Promise<'sent' | 'queued'> {
-  const failed = await runSinks(s, activeSinks());
+  const failed = await runSinks(s, activeSinks(s));
   if (!failed.length) return 'sent';
   await writeOutbox({ submission: s, pending: failed, attempts: 1 });
   log('warn', 'submission queued in outbox', { form: s.form, ref: s.id, pending: failed.join(',') });

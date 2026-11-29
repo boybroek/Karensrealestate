@@ -5,7 +5,9 @@
 //   1. starts the listings API (api-worker/) on http://localhost:8788
 //      – reads the real Pararius Office offer with the key in api-worker/.dev.vars
 //   2. builds the site against that local API (static HTML with the current offer)
-//   3. starts the website worker on http://localhost:8787 (CSP allows the local API)
+//   3. starts the website worker on http://localhost:8787 (CSP allows the local API;
+//      the service binding to the local API serves the detail page per listing)
+//   Forms are stored locally and never reach Pararius Office (no LEADS_SECRET locally).
 //      – the browser loads the live offer from the local API, forms are stored locally
 //
 // Stop with Ctrl+C (stops both workers).

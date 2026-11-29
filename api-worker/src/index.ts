@@ -5,23 +5,30 @@
  * that ever talks to Pararius Office. The website (and its visitors' browsers) only ever
  * talk to this worker.
  *
- *   GET /v1/listings   public, cached list of the current offer (whitelisted fields only)
- *   GET /v1/health     status: number of listings, version, age of the data
+ *   GET  /v1/listings       public, cached list of the current offer (whitelisted fields only)
+ *   GET  /v1/listings/:id   public, one listing with its detail (description, photos, features);
+ *                           :id is the Pararius id or its first 8 characters
+ *   GET  /v1/health         status: number of listings, version, age of the data
+ *   POST /v1/leads          internal: the website forwards a rent lead to Pararius Office.
+ *                           Only with the shared secret LEADS_SECRET (header X-KRE-Lead-Key);
+ *                           without it the path does not exist (404).
  *
  * Why this cannot be abused:
  *   - Visitors never reach Pararius: the cron (every 5 min) refreshes the data in KV;
  *     public requests are served from the edge cache / KV. Pararius allows 1 call per
  *     60 s, and however much traffic arrives, we stay well within that.
  *     Only an empty KV (first start) triggers an inline refresh, behind a 60 s lock.
- *   - No input is used: query strings, headers and bodies are ignored, nothing is
- *     reflected, and only GET/HEAD/OPTIONS on two fixed paths exist.
- *   - The output is a whitelist (see pararius.ts): no house numbers by default, no
+ *   - No input is used for reads: query strings and bodies are ignored, nothing is
+ *     reflected, ids must match a strict pattern, and only fixed paths exist.
+ *   - The output is a whitelist (pararius.ts, detail.ts): no house numbers by default, no
  *     cadastral/WOZ/tenant data, photo URLs only from the Pararius CDN.
+ *   - Leads: secret-protected, size-limited, re-checked against the Pararius contract.
  *   - CORS only for the site's own origins; browsers on other sites get a 403.
  *   - Per-IP rate limit (Workers Rate Limiting binding) as a last line against floods.
  *   - Strict response headers (nosniff, CSP default-src 'none', no framing).
  */
-import { mapResponse, PARARIUS_URL, type PublicListing } from './pararius.ts';
+import { PARARIUS_URL, type PublicListing } from './pararius.ts';
+import { cleanLead, mapAll, type PublicDetail } from './detail.ts';
 
 interface KV {
   get(key: string): Promise<string | null>;
@@ -32,6 +39,7 @@ interface Env {
   LISTINGS_KV: KV;
   RATE_LIMITER?: RateLimiter;
   PARARIUS_OFFICE_TOKEN?: string;
+  LEADS_SECRET?: string;
   ALLOWED_ORIGINS?: string;
   EXACT_ADDRESS?: string;
   INCLUDE_TYPES?: string;
@@ -39,11 +47,13 @@ interface Env {
 interface Ctx { waitUntil(p: Promise<unknown>): void }
 declare const caches: { default: { match(r: Request): Promise<Response | undefined>; put(r: Request, res: Response): Promise<void> } };
 
-interface Snapshot { version: string; generatedAt: string; listings: PublicListing[] }
+interface Snapshot { version: string; generatedAt: string; listings: PublicListing[]; details?: Record<string, PublicDetail> }
 
 const KEY = 'listings:v1';
 const LOCK = 'refresh-lock';
 const BROWSER_MAX_AGE = 60;
+const LEADS_URL = 'https://crm.parariusoffice.nl/api/rent-leads';
+const ID_RE = /^[a-f0-9-]{8,64}$/;
 
 // ---------- responses ----------
 const BASE_HEADERS: Record<string, string> = {
@@ -73,6 +83,14 @@ function allowedOrigins(env: Env): Set<string> {
   return new Set((env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean));
 }
 
+/** Constant-time string comparison (for the leads secret). */
+function safeEqual(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
 // ---------- data ----------
 async function sha16(s: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -97,15 +115,15 @@ async function refresh(env: Env): Promise<{ ok: boolean; changed?: boolean; coun
     if (res.status === 429) return { ok: false, reason: `rate limited, retry na ${res.headers.get('Retry-After') ?? '?'} s` };
     if (res.status === 401 || res.status === 403) return { ok: false, reason: `Pararius Office weigert de API-key (${res.status})` };
     if (!res.ok) return { ok: false, reason: `Pararius Office HTTP ${res.status}` };
-    const listings = mapResponse(await res.json(), {
+    const { listings, details } = mapAll(await res.json(), {
       exactAddress: env.EXACT_ADDRESS === '1',
       types: new Set((env.INCLUDE_TYPES || 'apartment,house,room').split(',').map((s) => s.trim())),
       now: new Date(),
     });
-    const version = await sha16(JSON.stringify(listings));
+    const version = await sha16(JSON.stringify({ listings, details }));
     const old = await readSnapshot(env);
     if (old?.version === version) return { ok: true, changed: false, count: listings.length };
-    const snap: Snapshot = { version, generatedAt: new Date().toISOString(), listings };
+    const snap: Snapshot = { version, generatedAt: new Date().toISOString(), listings, details };
     await env.LISTINGS_KV.put(KEY, JSON.stringify(snap));
     return { ok: true, changed: true, count: listings.length };
   } catch (e) {
@@ -125,19 +143,26 @@ async function getSnapshot(env: Env): Promise<Snapshot | null> {
 }
 
 // ---------- handlers ----------
-async function listings(req: Request, env: Env, ctx: Ctx, origin: string | null): Promise<Response> {
-  const cacheKey = new Request(new URL('/v1/listings', req.url).href, { method: 'GET' });
-  let body: string | undefined;
-  let etag: string | undefined;
+
+/** Serves a JSON body built from the snapshot, through the edge cache, with ETag/304. */
+async function cachedJson(
+  req: Request, ctx: Ctx, origin: string | null, cachePath: string, env: Env,
+  build: (snap: Snapshot) => { status: number; body: unknown },
+): Promise<Response> {
+  const cacheKey = new Request(new URL(cachePath, req.url).href, { method: 'GET' });
+  let body: string;
+  let etag: string;
 
   const hit = await caches.default.match(cacheKey);
   if (hit) {
     body = await hit.text();
-    etag = hit.headers.get('ETag') ?? undefined;
+    etag = hit.headers.get('ETag') ?? '';
   } else {
     const snap = await getSnapshot(env);
     if (!snap) return reply(503, { error: 'Aanbod tijdelijk niet beschikbaar' }, origin, { 'Retry-After': '60' });
-    body = JSON.stringify({ version: snap.version, generatedAt: snap.generatedAt, count: snap.listings.length, listings: snap.listings });
+    const out = build(snap);
+    if (out.status !== 200) return reply(out.status, out.body, origin, { 'Cache-Control': 'public, max-age=60' });
+    body = JSON.stringify(out.body);
     etag = `"${snap.version}"`;
     ctx.waitUntil(caches.default.put(cacheKey, new Response(body, {
       headers: { 'Content-Type': 'application/json', ETag: etag, 'Cache-Control': `public, max-age=${BROWSER_MAX_AGE}` },
@@ -148,6 +173,21 @@ async function listings(req: Request, env: Env, ctx: Ctx, origin: string | null)
   if (etag && req.headers.get('If-None-Match') === etag) return reply(304, null, origin, headers);
   return new Response(req.method === 'HEAD' ? null : body, { status: 200, headers: { ...BASE_HEADERS, ...corsHeaders(origin), ...headers } });
 }
+
+const listings = (req: Request, env: Env, ctx: Ctx, origin: string | null) =>
+  cachedJson(req, ctx, origin, '/v1/listings', env, (snap) => ({
+    status: 200,
+    body: { version: snap.version, generatedAt: snap.generatedAt, count: snap.listings.length, listings: snap.listings },
+  }));
+
+const listing = (req: Request, env: Env, ctx: Ctx, origin: string | null, id: string) =>
+  cachedJson(req, ctx, origin, `/v1/listings/${id}`, env, (snap) => {
+    const l = snap.listings.find((x) => x.id === id || (id.length === 8 && x.id.startsWith(id)));
+    const detail = l && snap.details?.[l.id];
+    return l && detail
+      ? { status: 200, body: { version: snap.version, listing: l, detail } }
+      : { status: 404, body: { error: 'Woning niet gevonden' } };
+  });
 
 async function health(env: Env, origin: string | null): Promise<Response> {
   const snap = await readSnapshot(env);
@@ -162,10 +202,51 @@ async function health(env: Env, origin: string | null): Promise<Response> {
   }, origin);
 }
 
+/** POST /v1/leads (internal). Status codes tell the website whether a retry makes sense. */
+async function lead(req: Request, env: Env): Promise<Response> {
+  const token = (env.PARARIUS_OFFICE_TOKEN ?? '').trim();
+  if (!token) return reply(503, { error: 'not_configured' }, null);
+  if (!(req.headers.get('Content-Type') ?? '').toLowerCase().startsWith('application/json')) return reply(415, { error: 'json_only' }, null);
+  const raw = await req.text();
+  if (raw.length > 16_384) return reply(413, { error: 'too_large' }, null);
+  let body: unknown;
+  try { body = JSON.parse(raw); } catch { return reply(400, { error: 'bad_json' }, null); }
+  const clean = cleanLead(body);
+  if (!clean) return reply(422, { error: 'invalid_lead' }, null);
+
+  let res: Response;
+  try {
+    res = await fetch(LEADS_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'karensrealestate-listings-api' },
+      body: JSON.stringify(clean),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (e) {
+    return reply(503, { error: 'unreachable', retry: true, detail: (e as Error).message.slice(0, 120) }, null);
+  }
+  if (res.status === 201 || res.status === 200) return reply(201, { ok: true }, null);
+  // 400: contract mismatch (retrying won't help). 502: unknown, retrying may duplicate. 5xx: retry.
+  const retry = res.status >= 500 && res.status !== 502;
+  const detail = res.status === 400 ? (await res.text()).replace(/[^\x20-\x7e]/g, '').slice(0, 300) : undefined;
+  console.log(JSON.stringify({ msg: 'lead rejected by Pararius', status: res.status, detail }));
+  return reply(res.status === 400 ? 422 : retry ? 503 : 502, { error: 'pararius', status: res.status, retry, detail }, null);
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: Ctx): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    // Internal leads endpoint: invisible (404) without the shared secret.
+    if (path === '/v1/leads') {
+      const key = req.headers.get('X-KRE-Lead-Key') ?? '';
+      const secret = (env.LEADS_SECRET ?? '').trim();
+      if (!secret || secret.length < 32 || !safeEqual(key, secret)) return reply(404, { error: 'Niet gevonden' }, null);
+      if (req.method !== 'POST') return reply(405, { error: 'Methode niet toegestaan' }, null, { Allow: 'POST' });
+      return lead(req, env);
+    }
 
     // CORS: a browser on another site gets a clear refusal; non-browser clients (no Origin) are fine.
     const originHeader = req.headers.get('Origin');
@@ -174,7 +255,8 @@ export default {
 
     if (req.method === 'OPTIONS') return reply(204, null, origin, { 'Cache-Control': 'public, max-age=86400' });
     if (req.method !== 'GET' && req.method !== 'HEAD') return reply(405, { error: 'Methode niet toegestaan' }, origin, { Allow: 'GET, HEAD, OPTIONS' });
-    if (path !== '/v1/listings' && path !== '/v1/health') return reply(404, { error: 'Niet gevonden' }, origin);
+    const detailId = path.startsWith('/v1/listings/') ? path.slice('/v1/listings/'.length).toLowerCase() : null;
+    if (path !== '/v1/listings' && path !== '/v1/health' && !(detailId && ID_RE.test(detailId))) return reply(404, { error: 'Niet gevonden' }, origin);
 
     if (env.RATE_LIMITER) {
       // Best effort (Cloudflare counts per location, approximately). IPv6 is keyed per /64,
@@ -185,6 +267,7 @@ export default {
       if (!success) return reply(429, { error: 'Te veel verzoeken' }, origin, { 'Retry-After': '60' });
     }
 
+    if (detailId) return listing(req, env, ctx, origin, detailId);
     return path === '/v1/listings' ? listings(req, env, ctx, origin) : health(env, origin);
   },
 

@@ -9,6 +9,9 @@ import { handleFormPost, handleTokenGet } from '../src/lib/server/submit.ts';
 import { MAX_AGE_MS } from '../src/lib/server/token.ts';
 import { makeDeliver, outboxSize, retryOutbox } from './deliver.ts';
 import type { Ctx, Env } from './types.ts';
+import { leftoverMarkers, renderListingPage, toListing, type RenderInput } from '../src/lib/listing-page.ts';
+import { idFromSlug, LISTING_BASE, listingPath, TEMPLATE_SLUG } from '../src/lib/listing-view.ts';
+import { pageStrings } from '../src/lib/listing-strings.ts';
 
 const env = (k: string) => (process.env[k] ?? '').trim();
 const production = () => env('NODE_ENV') === 'production';
@@ -81,7 +84,7 @@ async function api(path: string, request: Request, e: Env): Promise<Response> {
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { Allow: 'POST' });
     const kv = e.KRE_KV;
     return handleFormPost(m[1], request, ip, {
-      deliver: makeDeliver(kv),
+      deliver: makeDeliver(kv, e.LISTINGS_API),
       nonceStore: kv && {
         used: async (n) => (await kv.get(`nonce:${n}`)) !== null,
         consume: (n) => kv.put(`nonce:${n}`, '1', { expirationTtl: Math.ceil(MAX_AGE_MS / 1000) }),
@@ -89,6 +92,75 @@ async function api(path: string, request: Request, e: Env): Promise<Response> {
     });
   }
   return json({ error: 'not_found' }, 404);
+}
+
+const siteOrigin = () => { try { return new URL(env('SITE_URL')).origin; } catch { return 'https://www.karensrealestate.nl'; } };
+
+/** The site's own 404 page with status 404. */
+async function notFound(request: Request, e: Env): Promise<Response> {
+  const r = await e.ASSETS.fetch(new Request(new URL('/__niet-gevonden__/', request.url), { method: 'GET' }));
+  return new Response(request.method === 'HEAD' ? null : r.body, { status: 404, headers: r.headers });
+}
+
+/**
+ * Detail page of one listing, built from the template page and the listings API (service
+ * binding), so a listing added in Pararius Office has its own page within minutes.
+ */
+async function listingPage(request: Request, url: URL, lang: 'nl' | 'en', slug: string, e: Env): Promise<Response> {
+  if (slug === TEMPLATE_SLUG[lang]) return notFound(request, e);
+  const id = idFromSlug(slug);
+  if (!id || !e.LISTINGS_API) return notFound(request, e);
+  let res: Response;
+  try { res = await e.LISTINGS_API.fetch(`https://listings-api/v1/listings/${id}`); }
+  catch { res = new Response(null, { status: 503 }); }
+  if (res.status === 404) return notFound(request, e);
+  if (!res.ok) {
+    log('warn', 'listings API unavailable for detail page', { status: res.status });
+    return new Response(null, { status: 302, headers: { Location: LISTING_BASE[lang], 'Cache-Control': 'no-store' } });
+  }
+  const data = await res.json() as RenderInput;
+  // One URL per listing: old or mistyped slugs redirect to the current one.
+  const canonicalPath = listingPath(toListing(data.listing), lang);
+  if (canonicalPath !== url.pathname) return redirect(canonicalPath + url.search, false);
+
+  const tpl = await e.ASSETS.fetch(new Request(new URL(`${LISTING_BASE[lang]}${TEMPLATE_SLUG[lang]}/`, url), { method: 'GET' }));
+  if (!tpl.ok) return notFound(request, e);
+  const html = renderListingPage(await tpl.text(), data, pageStrings(lang), siteOrigin());
+  const left = leftoverMarkers(html);
+  if (left.length) log('error', 'listing page has unfilled placeholders', { id, left: left.slice(0, 5).join(',') });
+  return new Response(request.method === 'HEAD' ? null : html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=60' },
+  });
+}
+
+/** The static sitemap plus every available listing (both languages, with hreflang). */
+async function sitemap(request: Request, e: Env): Promise<Response> {
+  const res = await e.ASSETS.fetch(request);
+  if (!res.ok || !e.LISTINGS_API) return res;
+  let xml = await res.text();
+  if (xml.includes('<url>')) {
+    try {
+      const api = await e.LISTINGS_API.fetch('https://listings-api/v1/listings');
+      if (api.ok) {
+        const { listings } = await api.json() as { listings: RenderInput['listing'][] };
+        const o = siteOrigin();
+        const entries = listings.filter((l) => l.status !== 'rented').flatMap((a) => {
+          const l = toListing(a);
+          const p = { nl: o + listingPath(l, 'nl'), en: o + listingPath(l, 'en') };
+          return (['nl', 'en'] as const).map((lang) => `  <url>
+    <loc>${p[lang]}</loc>
+    <xhtml:link rel="alternate" hreflang="nl-NL" href="${p.nl}"/>
+    <xhtml:link rel="alternate" hreflang="en" href="${p.en}"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="${p.nl}"/>
+    <priority>0.6</priority>
+  </url>`);
+        });
+        xml = xml.replace('</urlset>', `${entries.join('\n')}\n</urlset>`);
+      }
+    } catch (err) { log('warn', 'sitemap without listings', { error: String(err).slice(0, 120) }); }
+  }
+  return new Response(request.method === 'HEAD' ? null : xml, { status: 200, headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' } });
 }
 
 async function route(request: Request, e: Env): Promise<Response> {
@@ -108,6 +180,13 @@ async function route(request: Request, e: Env): Promise<Response> {
     // trailingSlash: 'always' — /contact → /contact/ (files such as /favicon.ico are left alone).
     const last = url.pathname.split('/').pop() ?? '';
     if (last && !last.includes('.')) return redirect(`${url.pathname}/${url.search}`);
+  }
+
+  if (read) {
+    if (url.pathname === '/sitemap.xml') return sitemap(request, e);
+    // Detail page per listing: /woningaanbod/<slug>/ and /en/rental-listings/<slug>/
+    const m = /^(\/woningaanbod\/|\/en\/rental-listings\/)([a-z0-9-]+)\/$/.exec(url.pathname);
+    if (m) return listingPage(request, url, m[1] === LISTING_BASE.nl ? 'nl' : 'en', m[2], e);
   }
 
   const res = await e.ASSETS.fetch(request);
@@ -138,6 +217,6 @@ export default {
 
   /** Cron trigger (every 5 minutes): retry submissions waiting in the outbox. */
   async scheduled(_controller: unknown, e: Env, ctx: Ctx): Promise<void> {
-    ctx.waitUntil(retryOutbox(e.KRE_KV).then((r) => { if (r.sent || r.left) log('info', 'outbox retry', r); }));
+    ctx.waitUntil(retryOutbox(e.KRE_KV, e.LISTINGS_API).then((r) => { if (r.sent || r.left) log('info', 'outbox retry', r); }));
   },
 };

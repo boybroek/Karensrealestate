@@ -90,6 +90,12 @@ const server = http.createServer((req, res) => {
     res.writeHead(301, { Location: target + url.search, 'Cache-Control': 'public, max-age=86400' });
     return res.end();
   }
+  // Detail-page templates are only filled in by the Cloudflare Worker; never serve them raw.
+  // (Detail pages per listing are a Cloudflare feature; on Node the cards link to them all the same.)
+  if (/^\/(woningaanbod\/woning-sjabloon|en\/rental-listings\/listing-template)\/?$/.test(url.pathname)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Not found');
+  }
   if (url.pathname.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   else if (/\.(png|ico|svg|webmanifest|jpg)$/.test(url.pathname) && !url.pathname.startsWith('/_astro/')) res.setHeader('Cache-Control', 'public, max-age=86400');
 

@@ -95,6 +95,19 @@ export const FORMS = {
     message: { type: 'textarea', max: 2000 },
     consent,
   },
+  /** Response to one listing (detail page). */
+  woning: {
+    lang,
+    listing: { type: 'text', required: true, min: 8, max: 64 },
+    listingLabel: { type: 'text', max: 160 },
+    name, email,
+    phone: { ...phone, required: true },
+    startDate: { type: 'date' },
+    occupants: { type: 'choice', options: OPTIONS.occupants },
+    income: money,
+    message: { type: 'textarea', max: 2000 },
+    consent,
+  },
   contact: {
     lang,
     name, email, phone,

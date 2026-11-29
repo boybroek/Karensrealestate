@@ -26,6 +26,10 @@
 
   "observability": { "enabled": true },
 
+  // Listings API worker (api-worker/): detail pages per listing and rent leads to Pararius Office.
+  // A service binding: worker-to-worker, never over the public internet.
+  "services": [{ "binding": "LISTINGS_API", "service": "karensrealestate-api" }],
+
   "vars": {
     "NODE_ENV": "production",
     "SITE_URL": "https://www.karensrealestate.nl",
@@ -45,6 +49,8 @@
     "demo": {
       "name": "karensrealestate-demo",
       "kv_namespaces": [{ "binding": "KRE_KV", "id": "e032aa76e9bd47508a07c7587eb24fd5" }],
+      // Same API for the detail pages. No LEADS_SECRET on the demo: demo forms never reach Pararius.
+      "services": [{ "binding": "LISTINGS_API", "service": "karensrealestate-api" }],
       "vars": {
         "NODE_ENV": "development",
         "MAIL_TRANSPORT": "kv",

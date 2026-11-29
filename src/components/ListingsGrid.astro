@@ -27,7 +27,7 @@ const d = tt.aanbod;
 const wijken = Array.from(new Set(listings.map((l) => l.neighbourhood)));
 const count = (n: number) => `${n} ${n === 1 ? d.home1 : d.homeN}`;
 const live = LISTINGS_API ? `${LISTINGS_API}/v1/listings` : undefined;
-const ui = { photo: d.photo, map: d.map, viewToggle: d.viewToggle, onMaps: d.onMaps, newWindow: tt.common.newWindow, all: d.all };
+const ui = { view: tt.listing.view, photo: d.photo, map: d.map, viewToggle: d.viewToggle, onMaps: d.onMaps, newWindow: tt.common.newWindow, all: d.all };
 ---
 <div
   class="listings"

@@ -7,7 +7,7 @@
  * HTML; every field is type-checked; photo URLs must be on the Pararius Office CDN.
  */
 import type { Listing, ListingStatus } from '../content/listings.ts';
-import { cardView, matchListing, photoSrc, photoSrcset, type CardStrings } from '../lib/listing-view.ts';
+import { cardView, hasDetailPage, listingPath, matchListing, photoSrc, photoSrcset, type CardStrings } from '../lib/listing-view.ts';
 
 const PHOTO_PREFIX = 'https://pararius-office-prod.global.ssl.fastly.net/';
 const STATUSES: ListingStatus[] = ['avail', 'new', 'option', 'rented'];
@@ -63,7 +63,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   return e;
 }
 
-interface Ui { photo: string; map: string; viewToggle: string; onMaps: string; newWindow: string; all: string }
+interface Ui { view: string; photo: string; map: string; viewToggle: string; onMaps: string; newWindow: string; all: string }
 
 function card(l: Listing, s: CardStrings, ui: Ui, root: HTMLElement): HTMLElement {
   const v = cardView(l, s);
@@ -92,13 +92,17 @@ function card(l: Listing, s: CardStrings, ui: Ui, root: HTMLElement): HTMLElemen
   }
   const body = el('div', { class: 'lcard__body' });
   const h = (root.dataset.heading === 'h2' ? 'h2' : 'h3') as 'h2' | 'h3';
-  body.append(el(h, { class: 'lcard__t', id: `${v.id}-t` }, v.title));
+  const detail = hasDetailPage(l) ? listingPath(l, s.cityEn ? 'en' : 'nl') : null;
+  const title = el(h, { class: 'lcard__t', id: `${v.id}-t` });
+  if (detail) title.append(el('a', { href: detail }, v.title)); else title.textContent = v.title;
+  body.append(title);
   body.append(el('p', { class: 'lcard__loc' }, v.loc));
   const row = el('div', { class: 'lcard__row' });
   const price = el('span', { class: 'lcard__price' }, `${v.price} `);
   if (v.perMonth) price.append(el('span', {}, v.perMonth));
   row.append(price, el('span', { class: 'lcard__meta' }, v.meta));
   const foot = el('div', { class: 'lcard__foot' });
+  if (detail) foot.append(el('a', { class: 'lcard__view', href: detail }, `${ui.view} →`));
   const a = el('a', { href: v.mapsUrl, target: '_blank', rel: 'noopener' }, ui.onMaps);
   a.append(el('span', { class: 'visually-hidden' }, ` ${ui.newWindow}`));
   foot.append(a);

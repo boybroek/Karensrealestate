@@ -179,3 +179,56 @@ test('worker: cold start is locked, upstream errors keep the old data', async ()
   try { await worker.scheduled({}, e, { waitUntil: async (p) => { await p; } }); await new Promise((r) => setTimeout(r, 10)); } finally { bad.restore(); }
   assert.equal(await e.LISTINGS_KV.get('listings:v1'), before);
 });
+
+test('worker: listing detail by id prefix; strict ids', async () => {
+  cacheStore.clear();
+  const up = mockUpstream();
+  try {
+    const e = env();
+    const get = (path: string) => worker.fetch(new Request(`https://api.test${path}`), e, ctx);
+    const r = await get('/v1/listings/0e03c29f');
+    assert.equal(r.status, 200);
+    const body = await r.json() as { listing: { id: string }; detail: { photos: string[]; facts: object } };
+    assert.equal(body.listing.id, '0e03c29f-2acc-5c93-8277-f4611899f2df');
+    assert.deepEqual(body.detail.photos, [CDN]);
+    assert.ok(!JSON.stringify(body).includes('SECRET'));
+    assert.equal((await get('/v1/listings/0e03c29f-2acc-5c93-8277-f4611899f2df')).status, 200);
+    assert.equal((await get('/v1/listings/deadbeef')).status, 404);
+    assert.equal((await get('/v1/listings/%3Cscript%3E')).status, 404);
+    assert.equal((await get('/v1/listings/../health')).status, 200, 'normalised by URL parsing, still a fixed route');
+  } finally { up.restore(); }
+});
+
+test('worker: leads endpoint is invisible without the secret and forwards only clean data', async () => {
+  const SECRET = 'x'.repeat(40);
+  const e = { ...env(), LEADS_SECRET: SECRET };
+  const post = (headers: Record<string, string>, body: unknown) => worker.fetch(new Request('https://api.test/v1/leads', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+  }), e, ctx);
+  const lead = { contact: { first_name: 'Anna', email: 'anna@example.nl', is_admin: true }, notes: 'hoi', language: 'nl' };
+
+  const up = mockUpstream(201);
+  try {
+    assert.equal((await post({}, lead)).status, 404);
+    assert.equal((await post({ 'X-KRE-Lead-Key': 'wrong' }, lead)).status, 404);
+    assert.equal((await post({ 'X-KRE-Lead-Key': SECRET.slice(0, -1) + 'y' }, lead)).status, 404);
+    assert.equal((await worker.fetch(new Request('https://api.test/v1/leads', { headers: { 'X-KRE-Lead-Key': SECRET } }), e, ctx)).status, 405);
+    assert.equal((await post({ 'X-KRE-Lead-Key': SECRET }, { contact: {} })).status, 422);
+    assert.equal(up.calls.length, 0, 'nothing reached Pararius so far');
+
+    const ok = await post({ 'X-KRE-Lead-Key': SECRET }, lead);
+    assert.equal(ok.status, 201);
+    assert.equal(up.calls.length, 1);
+    assert.equal(up.calls[0].url, 'https://crm.parariusoffice.nl/api/rent-leads');
+    assert.equal(up.calls[0].headers.get('Authorization'), `Bearer ${TOKEN}`);
+    assert.deepEqual(await up.calls[0].json(), { contact: { first_name: 'Anna', email: 'anna@example.nl' }, notes: 'hoi', language: 'nl' });
+  } finally { up.restore(); }
+
+  for (const [status, expect] of [[400, 422], [502, 502], [500, 503]] as const) {
+    const u = mockUpstream(status);
+    try { assert.equal((await post({ 'X-KRE-Lead-Key': SECRET }, lead)).status, expect); } finally { u.restore(); }
+  }
+  // Without a configured secret the endpoint never exists.
+  const noSecret = await worker.fetch(new Request('https://api.test/v1/leads', { method: 'POST', headers: { 'X-KRE-Lead-Key': '' } }), env(), ctx);
+  assert.equal(noSecret.status, 404);
+});
