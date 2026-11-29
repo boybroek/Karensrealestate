@@ -67,6 +67,20 @@ const REDIRECTS = new Map(Object.entries({
 const redirect = (location: string, cache = true) =>
   new Response(null, { status: 301, headers: { Location: location, ...(cache ? { 'Cache-Control': 'public, max-age=86400' } : {}) } });
 
+/**
+ * Fixed-window counter in KV, shared by all isolates (the in-memory limiter only sees its own
+ * isolate). Keys are hashed IPs, expire with the window. KV is eventually consistent between
+ * locations, so this is approximate across the world but reliable for one visitor.
+ */
+async function kvHit(kv: NonNullable<Env['KRE_KV']>, key: string, max: number, windowSec: number): Promise<number> {
+  const now = Math.floor(Date.now() / 1000);
+  const win = Math.floor(now / windowSec);
+  const k = `rl:${key}:${win}`;
+  const n = Number((await kv.get(k)) ?? 0) + 1;
+  await kv.put(k, String(n), { expirationTtl: Math.max(60, windowSec + 60) });
+  return n > max ? (win + 1) * windowSec - now : 0;
+}
+
 async function api(path: string, request: Request, e: Env): Promise<Response> {
   const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
   const p = path.replace(/\/?$/, '/');
@@ -89,6 +103,7 @@ async function api(path: string, request: Request, e: Env): Promise<Response> {
         used: async (n) => (await kv.get(`nonce:${n}`)) !== null,
         consume: (n) => kv.put(`nonce:${n}`, '1', { expirationTtl: Math.ceil(MAX_AGE_MS / 1000) }),
       },
+      rateStore: kv && { hit: (key, max, windowSec) => kvHit(kv, key, max, windowSec) },
     });
   }
   return json({ error: 'not_found' }, 404);

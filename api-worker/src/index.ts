@@ -40,6 +40,7 @@ interface Env {
   RATE_LIMITER?: RateLimiter;
   PARARIUS_OFFICE_TOKEN?: string;
   LEADS_SECRET?: string;
+  LEADS_PER_HOUR?: string;
   ALLOWED_ORIGINS?: string;
   EXACT_ADDRESS?: string;
   INCLUDE_TYPES?: string;
@@ -207,6 +208,19 @@ async function lead(req: Request, env: Env): Promise<Response> {
   const token = (env.PARARIUS_OFFICE_TOKEN ?? '').trim();
   if (!token) return reply(503, { error: 'not_configured' }, null);
   if (!(req.headers.get('Content-Type') ?? '').toLowerCase().startsWith('application/json')) return reply(415, { error: 'json_only' }, null);
+  if (Number(req.headers.get('Content-Length') ?? 0) > 16_384) return reply(413, { error: 'too_large' }, null);
+
+  // Circuit breaker: never more than LEADS_PER_HOUR leads into Pararius Office, whatever happens
+  // upstream (a spam wave still reaches the office by e-mail, but does not flood the CRM).
+  const hour = Math.floor(Date.now() / 3_600_000);
+  const capKey = `leads:${hour}`;
+  const used = Number((await env.LISTINGS_KV.get(capKey)) ?? 0);
+  const cap = Number(env.LEADS_PER_HOUR || 30);
+  if (used >= cap) {
+    console.log(JSON.stringify({ msg: 'lead cap reached', hour, cap }));
+    return reply(429, { error: 'lead_cap', retry: false }, null);
+  }
+
   const raw = await req.text();
   if (raw.length > 16_384) return reply(413, { error: 'too_large' }, null);
   let body: unknown;
@@ -226,10 +240,16 @@ async function lead(req: Request, env: Env): Promise<Response> {
   } catch (e) {
     return reply(503, { error: 'unreachable', retry: true, detail: (e as Error).message.slice(0, 120) }, null);
   }
-  if (res.status === 201 || res.status === 200) return reply(201, { ok: true }, null);
+  if (res.status === 201 || res.status === 200) {
+    await env.LISTINGS_KV.put(capKey, String(used + 1), { expirationTtl: 7200 });
+    return reply(201, { ok: true }, null);
+  }
   // 400: contract mismatch (retrying won't help). 502: unknown, retrying may duplicate. 5xx: retry.
   const retry = res.status >= 500 && res.status !== 502;
-  const detail = res.status === 400 ? (await res.text()).replace(/[^\x20-\x7e]/g, '').slice(0, 300) : undefined;
+  // Field errors only; e-mail addresses and long numbers masked so no personal data lands in logs.
+  const detail = res.status === 400
+    ? (await res.text()).replace(/[^\x20-\x7e]/g, '').replace(/[^\s"@]+@[^\s"@]+/g, '[e-mail]').replace(/\+?\d[\d ()-]{5,}\d/g, '[nummer]').slice(0, 300)
+    : undefined;
   console.log(JSON.stringify({ msg: 'lead rejected by Pararius', status: res.status, detail }));
   return reply(res.status === 400 ? 422 : retry ? 503 : 502, { error: 'pararius', status: res.status, retry, detail }, null);
 }

@@ -20,7 +20,9 @@
     // "1" = show house number, full postcode and the exact pin. Default: street + ~100 m.
     "EXACT_ADDRESS": "0",
     // Object types shown on the site (Pararius: apartment, house, room, parking facility, …).
-    "INCLUDE_TYPES": "apartment,house,room"
+    "INCLUDE_TYPES": "apartment,house,room",
+    // Circuit breaker: max rent leads per hour into Pararius Office (protects the CRM against spam).
+    "LEADS_PER_HOUR": "30"
   }
   // Custom domain later, e.g.:
   // "routes": [{ "pattern": "api.karensrealestate.nl", "custom_domain": true }]

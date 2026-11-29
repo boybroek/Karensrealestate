@@ -232,3 +232,22 @@ test('worker: leads endpoint is invisible without the secret and forwards only c
   const noSecret = await worker.fetch(new Request('https://api.test/v1/leads', { method: 'POST', headers: { 'X-KRE-Lead-Key': '' } }), env(), ctx);
   assert.equal(noSecret.status, 404);
 });
+
+test('worker: lead cap per hour protects the CRM; oversized bodies are refused unread', async () => {
+  const SECRET = 'y'.repeat(40);
+  const e = { ...env(), LEADS_SECRET: SECRET, LEADS_PER_HOUR: '2' };
+  const lead = { contact: { first_name: 'Anna', email: 'anna@example.nl' } };
+  const post = (body: string, extra: Record<string, string> = {}) => worker.fetch(new Request('https://api.test/v1/leads', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-KRE-Lead-Key': SECRET, ...extra }, body,
+  }), e, ctx);
+  const up = mockUpstream(201);
+  try {
+    assert.equal((await post(JSON.stringify(lead))).status, 201);
+    assert.equal((await post(JSON.stringify(lead))).status, 201);
+    const third = await post(JSON.stringify(lead));
+    assert.equal(third.status, 429);
+    assert.equal((await third.json() as { retry: boolean }).retry, false);
+    assert.equal(up.calls.length, 2, 'the third lead never reached Pararius');
+    assert.equal((await post('{}', { 'Content-Length': '999999' })).status, 413);
+  } finally { up.restore(); }
+});

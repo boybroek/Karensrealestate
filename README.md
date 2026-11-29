@@ -92,7 +92,7 @@ Eén Worker serveert de statische site (`dist/`) en de formulier-API. De code st
 Verschillen met de Node-versie:
 - **E-mail** gaat via de HTTP-API van [Resend](https://resend.com), omdat Workers geen SMTP kunnen gebruiken. Verifieer het afzenderdomein van `MAIL_FROM` in Resend (SPF/DKIM).
 - **Outbox en eenmalige tokens** staan in Workers KV (`KRE_KV`). Een cron-trigger probeert mislukte aanvragen elke 5 minuten opnieuw.
-- **Rate limiting** gebeurt per Worker-instantie in het geheugen. Zet voor extra bescherming een WAF-rate-limitregel op `/api/forms/*` in het Cloudflare-dashboard.
+- **Rate limiting** van formulieren gebeurt in het geheugen én in KV (`rl:<gehasht IP>:<venster>`), zodat de limiet (standaard 5 per 10 minuten, 30 per dag per IP) over alle Worker-instanties geldt; in het geheugen alleen was hij te omzeilen door verzoeken te spreiden. Daarnaast laat de API-worker nooit meer dan `LEADS_PER_HOUR` (standaard 30) leads per uur door naar Pararius Office. Voor nog meer zekerheid tegen bots: Cloudflare Turnstile op de formulieren, of een WAF-rate-limitregel op `/api/forms/*` zodra het domein op Cloudflare staat.
 
 ```bash
 wrangler login

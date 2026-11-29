@@ -16,6 +16,12 @@ export interface SubmitDeps {
   deliver: (s: Submission) => Promise<'sent' | 'queued'>;
   /** Replay protection shared between instances (e.g. Cloudflare KV). The in-memory check always runs as well. */
   nonceStore?: { used(nonce: string): Promise<boolean>; consume(nonce: string): Promise<void> };
+  /**
+   * Rate limit shared between instances (e.g. Cloudflare KV). Needed on Cloudflare, where every
+   * isolate has its own memory, so the in-memory limit alone can be bypassed by spreading
+   * requests. Counts a hit; returns seconds to wait when over the limit, otherwise 0.
+   */
+  rateStore?: { hit(key: string, max: number, windowSec: number): Promise<number> };
 }
 
 const MAX_BODY = 32 * 1024;
@@ -41,7 +47,10 @@ export async function handleFormPost(form: string, request: Request, ipAddress: 
 
   // 2. Rate limits per (hashed) IP.
   const ip = hashIp(ipAddress);
-  const wait = hit({ key: `f:${ip}`, max: config.formRateMax, windowMs: 10 * 60_000 }) || hit({ key: `fd:${ip}`, max: 30, windowMs: 24 * 3600_000 });
+  let wait = hit({ key: `f:${ip}`, max: config.formRateMax, windowMs: 10 * 60_000 }) || hit({ key: `fd:${ip}`, max: 30, windowMs: 24 * 3600_000 });
+  if (!wait && deps.rateStore) {
+    wait = (await deps.rateStore.hit(`f:${ip}`, config.formRateMax, 600)) || (await deps.rateStore.hit(`fd:${ip}`, 30, 86_400));
+  }
   if (wait) { log('warn', 'rate limited', { form }); return json({ error: 'rate_limited' }, 429, { 'Retry-After': String(wait) }); }
 
   // 3. Parse.
