@@ -14,8 +14,8 @@ export const site = {
   },
   email: 'info@karensrealestate.nl',
   address: {
-    street: 'Westduinweg 90',
-    postalCode: '2583 EM',
+    street: 'Lange Houtstraat 13C',
+    postalCode: '2511 CV',
     city: 'Den Haag',
     cityEn: 'The Hague',
     region: 'Zuid-Holland',
@@ -27,8 +27,8 @@ export const site = {
    */
   postAddress: 'Jacob Gillesstraat 26, 2582 XZ Den Haag',
   /** Used for the OpenStreetMap embed on the contact page. */
-  // Exact position of Westduinweg 90 (PDOK/BAG). Also used as geo in the structured data.
-  map: { lat: 52.095048, lon: 4.268594 },
+  // Exact position of Lange Houtstraat 13C (PDOK/BAG). Also used as geo in the structured data.
+  map: { lat: 52.081299, lon: 4.315879 },
   /** Chamber of Commerce number. REQUIRED before launch (legal requirement). */
   kvk: '34242388',
   /** VAT number, optional. */
