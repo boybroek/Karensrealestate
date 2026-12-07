@@ -22,10 +22,10 @@ export const site = {
     country: 'NL',
   },
   /**
-   * Postal address, from the privacy statement on the previous website. Only shown in the
+   * Postal address. Only shown in the
    * privacy statement (contact for data requests). Empty string = not shown.
    */
-  postAddress: 'Jacob Gillesstraat 26, 2582 XZ Den Haag',
+  postAddress: 'Lange Houtstraat 13C, 2511 CV Den Haag',
   /** Used for the OpenStreetMap embed on the contact page. */
   // Exact position of Lange Houtstraat 13C (PDOK/BAG). Also used as geo in the structured data.
   map: { lat: 52.081299, lon: 4.315879 },
