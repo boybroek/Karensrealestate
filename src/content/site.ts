@@ -9,7 +9,7 @@ export const site = {
   name: 'Karens Real Estate',
   owner: 'Diana Karens',
   phone: {
-    display: '06 - 24 50 61 05',
+    display: '+31 6 24 50 61 05',
     e164: '+31624506105',
   },
   email: 'info@karensrealestate.nl',
